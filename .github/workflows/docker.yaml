@@ -7,41 +7,43 @@ on:
       - "*"
     tags:
       - "*"
-    paths-ignore:
-      - ".github/**"
-      - ".gitignore"
-      - "docker-compose.yaml"
-      - LICENSE
-      - logo.png
-      - README.md
-      - renovate.json
   pull_request:
     branches:
-      - "master"
-    paths-ignore:
-      - ".github/**"
-      - ".gitignore"
-      - "docker-compose.yaml"
-      - LICENSE
-      - logo.png
-      - README.md
-      - renovate.json
+      - "main"
+    paths:
+      - ".github/workflows/docker.yaml"
+      - "Dockerfile"
+      - "go.mod"
+      - "go.sum"
+      - "*.go"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   docker:
     runs-on: ubuntu-latest
+    env:
+      IMAGE_NAME: coryallegory/ical-filter-proxy
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Lint
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: Dockerfile
 
-      - name: Determine AppVersion
-        if: github.event_name != 'pull_request'
-        id: vars
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Determine build version
         run: |
           # Get the short SHA
           short_sha=${GITHUB_SHA::7}
@@ -53,14 +55,29 @@ jobs:
             version=${short_sha}
           fi
 
-          echo "VERSION=${version}" >> $GITHUB_ENV
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Determine push eligibility
+        id: push-eligibility
+        run: |
+          should_push=false
+
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            should_push=true
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            git fetch --no-tags origin main:refs/remotes/origin/main
+            if git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+              should_push=true
+            fi
+          fi
+
+          echo "should_push=${should_push}" >> "$GITHUB_OUTPUT"
 
       - name: Docker meta
-        if: github.event_name != 'pull_request'
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
-          images: coryallegory/ical-filter-proxy
+          images: ${{ env.IMAGE_NAME }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -68,22 +85,22 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
 
       - name: Login to DockerHub
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        if: steps.push-eligibility.outputs.should_push == 'true'
+        uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ steps.push-eligibility.outputs.should_push == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=ical-filter-proxy
+          cache-to: type=gha,scope=ical-filter-proxy,mode=max
           build-args: |
             VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
