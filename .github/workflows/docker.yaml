@@ -83,6 +83,7 @@ jobs:
             type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ github.run_number }},enable=${{ github.ref == 'refs/heads/main' }}
 
       - name: Login to DockerHub
         if: steps.push-eligibility.outputs.should_push == 'true'
