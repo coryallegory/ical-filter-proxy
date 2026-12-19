@@ -1,9 +1,6 @@
 name: publish helm chart
 
 on:
-  push:
-    tags:
-      - "**"
   workflow_dispatch:
 
 permissions:
